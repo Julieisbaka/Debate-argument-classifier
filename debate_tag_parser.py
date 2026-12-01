@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
@@ -276,8 +277,11 @@ def run(args: argparse.Namespace) -> int:
                 tag_pattern=args.tag_pattern,
                 markers=(args.start_marker, args.end_marker),
             )
+            records = list(records_for_document(path, blocks))
+            if not records:
+                print(f"warning: no candidate tags found in {path}", file=sys.stderr)
             block_count += sum(bool(block.tags) for block in blocks)
-            for record in records_for_document(path, blocks):
+            for record in records:
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 record_count += 1
 
