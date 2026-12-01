@@ -23,7 +23,8 @@ DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
 DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
 DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
 DEFAULT_MIN_WORDS = 3
-DEFAULT_DUPLICATE_THRESHOLD = 0.96
+DEFAULT_MAX_CONTEXT_WORDS = 200
+DEFAULT_DUPLICATE_THRESHOLD = 0.95
 
 
 @dataclass(frozen=True)
@@ -343,6 +344,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=f"Minimum words required in a current tag (default: {DEFAULT_MIN_WORDS}).",
     )
     parser.add_argument(
+        "--max-context-words",
+        type=int,
+        default=DEFAULT_MAX_CONTEXT_WORDS,
+        help=(
+            "Maximum combined words in previous, current, and next tags "
+            f"(default: {DEFAULT_MAX_CONTEXT_WORDS})."
+        ),
+    )
+    parser.add_argument(
         "--dedupe-threshold",
         type=float,
         default=DEFAULT_DUPLICATE_THRESHOLD,
@@ -357,6 +367,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def run(args: argparse.Namespace) -> int:
     if args.min_words < 1:
         raise ValueError("--min-words must be at least 1")
+    if args.max_context_words < 1:
+        raise ValueError("--max-context-words must be at least 1")
     if not 0 <= args.dedupe_threshold <= 1:
         raise ValueError("--dedupe-threshold must be between 0 and 1")
 
@@ -365,6 +377,7 @@ def run(args: argparse.Namespace) -> int:
     record_count = 0
     block_count = 0
     short_tag_count = 0
+    long_context_count = 0
     duplicate_count = 0
     duplicate_tracker = ContextDuplicateTracker(args.dedupe_threshold)
 
@@ -385,6 +398,14 @@ def run(args: argparse.Namespace) -> int:
                 if len(str(record["text"]).split()) < args.min_words:
                     short_tag_count += 1
                     continue
+                context_words = sum(
+                    len(str(record[key]).split())
+                    for key in ("previous", "text", "next")
+                    if record[key] is not None
+                )
+                if context_words > args.max_context_words:
+                    long_context_count += 1
+                    continue
                 if duplicate_tracker.is_duplicate(record):
                     duplicate_count += 1
                     continue
@@ -394,7 +415,8 @@ def run(args: argparse.Namespace) -> int:
     print(
         f"Extracted {record_count} tags from {len(files)} document(s) "
         f"across {block_count} block(s) into {args.output}; "
-        f"removed {short_tag_count} short tags and {duplicate_count} duplicate contexts"
+        f"removed {short_tag_count} short tags, {long_context_count} long contexts, "
+        f"and {duplicate_count} duplicate contexts"
     )
     return 0
 

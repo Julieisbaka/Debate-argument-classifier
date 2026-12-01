@@ -176,6 +176,26 @@ class DebateTagParserTests(unittest.TestCase):
             ]
             self.assertEqual(len(repeated), 2)
 
+    def test_context_over_maximum_word_count_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sample.docx"
+            output = root / "tags.jsonl"
+            document = Document()
+            document.add_heading("Argument", level=1)
+            document.add_paragraph(" ".join(["previous"] * 90), style="Heading 4")
+            document.add_paragraph(" ".join(["current"] * 90), style="Heading 4")
+            document.add_paragraph(" ".join(["next"] * 21), style="Heading 4")
+            document.save(source)
+
+            main([str(source), "-o", str(output)])
+            records = [
+                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+            ]
+
+            self.assertEqual(len(records), 2)
+            self.assertTrue(all(set(record["text"].split()) <= {"previous", "next"} for record in records))
+
 
 if __name__ == "__main__":
     unittest.main()

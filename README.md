@@ -41,14 +41,17 @@ are not emitted as tags.
 
 Before output, current tags with fewer than three whitespace-delimited words
 are removed. This filter only applies to the current `text`; short previous
-or next tags remain in the context of retained records.
+or next tags remain in the context of retained records. Records are also
+removed when `previous`, `text`, and `next` total more than 200 words.
+`null` neighbors contribute zero words.
 
 Duplicate records are removed when all three context values (`previous`,
 `text`, and `next`) are identical after case, punctuation, and whitespace
-normalization, or are at least 96% similar. Repeated current tags with
+normalization, or are at least 95% similar. Repeated current tags with
 different surrounding context are retained. Use `--min-words` and
-`--dedupe-threshold` to change these defaults; a threshold of `0` enables
-exact-only duplicate detection.
+`--max-context-words` to change filtering defaults. Use `--dedupe-threshold`
+to change the similarity threshold; a threshold of `0` enables exact-only
+duplicate detection.
 
 Tag and boundary conventions can be adapted to a brief format:
 
