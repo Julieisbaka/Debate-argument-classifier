@@ -33,14 +33,18 @@ class DebateTagParserTests(unittest.TestCase):
 
             self.assertEqual(main([str(source), "-o", str(output)]), 0)
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
-            self.assertEqual([record["text"] for record in records], [
-                "The plan solves.",
-                "No material disadvantage.",
-                "Kritic alternative fails.",
-            ])
+            self.assertEqual(
+                [record["text"] for record in records],
+                [
+                    "The plan solves.",
+                    "No material disadvantage.",
+                    "Kritic alternative fails.",
+                ],
+            )
             self.assertIsNone(records[0]["previous"])
             self.assertEqual(records[0]["next"], "No material disadvantage.")
             self.assertEqual(records[1]["previous"], "The plan solves.")
@@ -63,7 +67,8 @@ class DebateTagParserTests(unittest.TestCase):
 
             main([str(source), "-o", str(output)])
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
             self.assertEqual(len(records), 2)
@@ -83,7 +88,8 @@ class DebateTagParserTests(unittest.TestCase):
 
             main([str(source), "-o", str(output)])
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
             self.assertEqual(len(records), 2)
@@ -104,7 +110,8 @@ class DebateTagParserTests(unittest.TestCase):
 
             main([str(source), "-o", str(output)])
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
             self.assertEqual([record["text"] for record in records], ["A real tag"])
@@ -122,10 +129,13 @@ class DebateTagParserTests(unittest.TestCase):
 
             main([str(source), "-o", str(output)])
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
-            self.assertEqual([record["text"] for record in records], ["A retained current tag"])
+            self.assertEqual(
+                [record["text"] for record in records], ["A retained current tag"]
+            )
             self.assertEqual(records[0]["previous"], "A")
             self.assertEqual(records[0]["next"], "B")
 
@@ -142,9 +152,11 @@ class DebateTagParserTests(unittest.TestCase):
                     style="Heading 4",
                 )
                 document.add_paragraph(
-                    "Repeated curent argument"
-                    if near_duplicate
-                    else "Repeated current argument",
+                    (
+                        "Repeated curent argument"
+                        if near_duplicate
+                        else "Repeated current argument"
+                    ),
                     style="Heading 4",
                 )
                 next_text = (
@@ -155,21 +167,26 @@ class DebateTagParserTests(unittest.TestCase):
                 document.add_paragraph(next_text, style="Heading 4")
                 document.save(root / name)
 
-            main([
-                str(root / "one.docx"),
-                str(root / "two.docx"),
-                str(root / "three.docx"),
-                "--dedupe-threshold",
-                "0.93",
-                "-o",
-                str(output),
-            ])
+            main(
+                [
+                    str(root / "one.docx"),
+                    str(root / "two.docx"),
+                    str(root / "three.docx"),
+                    "--dedupe-threshold",
+                    "0.93",
+                    "-o",
+                    str(output),
+                ]
+            )
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
             repeated = [
-                record for record in records if record["text"].startswith("Repeated cur")
+                record
+                for record in records
+                if record["text"].startswith("Repeated cur")
             ]
             self.assertEqual(len(repeated), 2)
 
@@ -187,11 +204,17 @@ class DebateTagParserTests(unittest.TestCase):
 
             main([str(source), "-o", str(output)])
             records = [
-                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
             self.assertEqual(len(records), 2)
-            self.assertTrue(all(set(record["text"].split()) <= {"previous", "next"} for record in records))
+            self.assertTrue(
+                all(
+                    set(record["text"].split()) <= {"previous", "next"}
+                    for record in records
+                )
+            )
 
     def test_quality_filters_reject_non_speech_and_bad_character_data(self) -> None:
         self.assertEqual(
@@ -208,7 +231,9 @@ class DebateTagParserTests(unittest.TestCase):
         )
         self.assertEqual(quality_rejection_reason("6ʹ × 1ʹ4ʺ"), "low_alphabetic")
 
-    def test_citation_only_tag_is_rejected_without_rejecting_an_argument_with_url(self) -> None:
+    def test_citation_only_tag_is_rejected_without_rejecting_an_argument_with_url(
+        self,
+    ) -> None:
         self.assertEqual(
             quality_rejection_reason(
                 "Smith 23 [Quarterly Journal, 2023] "
