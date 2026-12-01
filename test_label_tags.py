@@ -9,11 +9,26 @@ from label_tags import (
     extract_label,
     classify_gemini,
     load_env_file,
+    SYSTEM_PROMPT,
+    user_prompt,
     verify_output_prefix,
 )
 
 
 class LabelTagsTests(unittest.TestCase):
+    def test_prompt_names_current_tag_and_context_fields(self) -> None:
+        self.assertIn('tag in the "current" field', SYSTEM_PROMPT)
+        prompt = user_prompt(
+            {
+                "text": "Nuclear war destroys civilization.",
+                "previous": "The plan causes escalation.",
+                "next": None,
+            }
+        )
+        self.assertIn('"current"', prompt)
+        self.assertIn('"previous"', prompt)
+        self.assertIn('"next"', prompt)
+
     def test_extract_label_accepts_only_valid_labels(self) -> None:
         self.assertEqual(extract_label('{"label":"Impact"}'), "Impact")
         self.assertEqual(

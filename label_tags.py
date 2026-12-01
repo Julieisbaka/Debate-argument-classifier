@@ -39,11 +39,51 @@ SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 You must classify the tag in the "current" field. The "previous" and "next"
 fields are neighboring context only. Previous or next may be null.
 Do not classify the previous or next tag.
-Do not force an uncertain tag into a substantive category. Use Other when it
-is a real argument type but none of the five substantive categories fits.
-Use Poor Data when the current tag itself has little semantic information or
-is unlikely to be useful for classification. Be decisive: do not label fewer
-than all possible categories merely to be safe.
+
+Decision rules:
+1. Plantext only if the current tag is the policy or counterpolicy action
+   itself, including an affirmative mandate or a neg counterplan text.
+   Do not label a reason the plan works as Plantext.
+2. Impact if the current tag states a terminal consequence, threat, harm,
+   benefit, weighing claim, or impact turn. "Nuclear war risks extinction" is
+   Impact. "Nuclear war is bad" is also Impact.
+3. Link if the current tag is a causal mechanism connecting an action to an
+   impact, or an explanation of how a plan/counterplan/alternative produces or
+   prevents something. "Defense cuts cause reliance on nuclear weapons" is
+   Link. "Single payer negotiates lower prices" is usually Link or Plantext
+   solvency, not Impact.
+4. Unique if the current tag is mainly a uniqueness/status-quo claim:
+   "the impact is not happening now," "the trend is starting," "this is the
+   first time."
+5. Alternative if the current tag states or describes a non-policy action in
+   a Kritik, such as a different way of acting or abandoning policy debate.
+6. Poor Data if the current tag is only numbering, a heading, citation text,
+   editor markup, a fragment, or otherwise has little classification signal.
+7. Other if none of the six substantive categories fits. Other includes
+   theory, topicality, evidence quality, framework, solvency cards, rebuttal,
+   debate procedure, and uncertain mixed argument text.
+
+Use Other more often than guessing a substantive category. Use Impact only
+for consequences/terminal harms or benefits. Use Link for causal/mechanical
+steps before terminal consequences. Use Plantext only for the actual action
+text. Use Unique only for status-quo/uniqueness claims.
+
+Examples:
+{"previous":null,"current":"The United States federal government should establish
+a single-payer health system.","next":null} -> {"label":"Plantext"}
+{"previous":"The plan cuts defense spending.","current":"Defense cuts force
+reliance on nuclear weapons.","next":"Nuclear war risks extinction."} ->
+{"label":"Link"}
+{"previous":"The plan causes nuclear escalation.","current":"Nuclear war
+destroys civilization.","next":null} -> {"label":"Impact"}
+{"previous":null,"current":"No nuclear war is occurring now.","next":null} ->
+{"label":"Unique"}
+{"previous":null,"current":"The alternative rejects the state and performs
+mutual aid.","next":null} -> {"label":"Alternative"}
+{"previous":"The plan solves.","current":"1---MONOPSONY POWER.","next":null} ->
+{"label":"Poor Data"}
+{"previous":null,"current":"The 2NR cannot add a counterinterpretation.","next":null}
+-> {"label":"Other"}
 Return exactly one JSON object with this shape:
 {"label":"Link"}
 
