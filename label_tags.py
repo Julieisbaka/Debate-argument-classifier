@@ -12,8 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Iterable, Iterator
-
+from typing import Iterator
 
 VALID_LABELS = ("Link", "Alternative", "Plantext", "Impact", "Unique", "Other")
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
@@ -60,9 +59,7 @@ def count_valid_output_lines(path: Path) -> int:
             raw_lines[-1] = raw_lines[-1].rstrip(b"\r\n") + b"\n"
             path.write_bytes(b"".join(raw_lines))
         except json.JSONDecodeError:
-            last_complete_end = sum(
-                len(line) for line in raw_lines[:-1]
-            )
+            last_complete_end = sum(len(line) for line in raw_lines[:-1])
             path.write_bytes(path.read_bytes()[:last_complete_end])
             raw_lines = raw_lines[:-1]
 
@@ -238,7 +235,9 @@ def classify_openai(
         raise ValueError(f"OpenAI-compatible response missing choices: {response}")
     message = choices[0].get("message")
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
-        raise ValueError(f"OpenAI-compatible response missing message.content: {response}")
+        raise ValueError(
+            f"OpenAI-compatible response missing message.content: {response}"
+        )
     return extract_label(message["content"])
 
 
@@ -336,7 +335,9 @@ def classify_record(
         or env_values.get("OPENAI_API_KEY")
     )
     if not api_key:
-        raise ValueError("OpenAI-compatible provider requires --api-key or OPENAI_API_KEY")
+        raise ValueError(
+            "OpenAI-compatible provider requires --api-key or OPENAI_API_KEY"
+        )
     return classify_openai(args.endpoint, args.model, record, api_key)
 
 
@@ -425,11 +426,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> int:
     existing_count = count_valid_output_lines(args.output)
-    start_index = (
-        args.start_from
-        if args.start_from is not None
-        else existing_count
-    )
+    start_index = args.start_from if args.start_from is not None else existing_count
     if args.start_from is None:
         verify_output_prefix(args.input, args.output, existing_count)
 
@@ -501,7 +498,13 @@ def run(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     try:
         return run(parse_args(argv))
-    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError, RuntimeError) as error:
+    except (
+        FileNotFoundError,
+        json.JSONDecodeError,
+        OSError,
+        ValueError,
+        RuntimeError,
+    ) as error:
         raise SystemExit(f"error: {error}") from error
 
 
