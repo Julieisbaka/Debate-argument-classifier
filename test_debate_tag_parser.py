@@ -47,8 +47,6 @@ class DebateTagParserTests(unittest.TestCase):
             self.assertIsNone(records[1]["next"])
             self.assertIsNone(records[2]["previous"])
             self.assertIsNone(records[2]["next"])
-            self.assertTrue(records[2]["start_of_block"])
-            self.assertTrue(records[2]["end_of_block"])
 
     def test_heading_four_is_a_tag_inside_heading_three_block(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -69,7 +67,6 @@ class DebateTagParserTests(unittest.TestCase):
             ]
 
             self.assertEqual(len(records), 2)
-            self.assertEqual(records[0]["block_title"], "Costs")
             self.assertEqual(records[0]["next"], "The impact turns the link.")
             self.assertEqual(records[1]["previous"], "Advantage 1 is costs.")
 

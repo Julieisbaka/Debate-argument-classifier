@@ -77,19 +77,9 @@ Each output line is one labeling-ready JSON record:
 
 ```json
 {
-  "source": "brief.docx",
-  "block_id": "brief:1",
-  "block_index": 1,
-  "block_title": "1NC Disadvantage",
-  "tag_index": 0,
-  "paragraph_index": 4,
-  "tag_style": "Heading 4",
   "text": "The plan causes warming.",
   "previous": null,
-  "next": "Extinction outweighs every competing impact.",
-  "start_of_block": true,
-  "end_of_block": false,
-  "label": null
+  "next": "Extinction outweighs every competing impact."
 }
 ```
 

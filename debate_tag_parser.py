@@ -309,13 +309,6 @@ def records_for_document(path: Path, blocks: Sequence[Block]) -> Iterator[dict[s
     for block_index, block in enumerate(blocks, start=1):
         for tag_index, tag in enumerate(block.tags):
             yield {
-                "source": str(path),
-                "block_id": f"{path.stem}:{block_index}",
-                "block_index": block_index,
-                "block_title": block.title,
-                "tag_index": tag_index,
-                "paragraph_index": tag.position,
-                "tag_style": tag.style,
                 "text": tag.text,
                 "previous": block.tags[tag_index - 1].text if tag_index > 0 else None,
                 "next": (
@@ -323,9 +316,6 @@ def records_for_document(path: Path, blocks: Sequence[Block]) -> Iterator[dict[s
                     if tag_index + 1 < len(block.tags)
                     else None
                 ),
-                "start_of_block": tag_index == 0,
-                "end_of_block": tag_index == len(block.tags) - 1,
-                "label": None,
             }
 
 
