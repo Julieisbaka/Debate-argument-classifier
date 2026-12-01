@@ -27,7 +27,9 @@ SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 - Unique: uniqueness.
 - Other: all remaining argument types.
 
-Use the previous and next tags for context. Previous or next may be null.
+You must classify the tag in the "current" field. The "previous" and "next"
+fields are neighboring context only. Previous or next may be null.
+Do not classify the previous or next tag.
 Return exactly one JSON object with this shape:
 {"label":"Link"}
 
@@ -115,7 +117,7 @@ def user_prompt(record: dict[str, object]) -> str:
         + json.dumps(
             {
                 "previous": record.get("previous"),
-                "text": record.get("text"),
+                "current": record.get("text"),
                 "next": record.get("next"),
             },
             ensure_ascii=False,
