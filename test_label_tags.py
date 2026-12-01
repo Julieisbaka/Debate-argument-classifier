@@ -2,12 +2,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from label_tags import (
     count_valid_output_lines,
     extract_label,
     classify_gemini,
+    classify_opencode,
     classify_groq,
     load_env_file,
     SYSTEM_PROMPT,
@@ -35,6 +36,7 @@ class LabelTagsTests(unittest.TestCase):
         self.assertEqual(
             extract_label('```json\n{"label":"Plantext"}\n```'), "Plantext"
         )
+        self.assertEqual(extract_label("{label:Other}"), "Other")
         self.assertEqual(extract_label("Unique"), "Unique")
         self.assertEqual(extract_label('{"label":"Poor Data"}'), "Poor Data")
         with self.assertRaises(ValueError):
@@ -124,6 +126,30 @@ class LabelTagsTests(unittest.TestCase):
         payload = post.call_args.args[1]
         self.assertEqual(payload["model"], "openai/gpt-oss-120b")
         self.assertEqual(payload["response_format"], {"type": "json_object"})
+
+    def test_opencode_cli_output_is_parsed(self) -> None:
+        completed = Mock()
+        completed.returncode = 0
+        completed.stderr = ""
+        completed.stdout = (
+            '{"type":"text","part":{"text":"{\\"label\\":\\"Poor Data\\"}"}}\n'
+        )
+        record = {
+            "text": "1---MONOPSONY POWER.",
+            "previous": None,
+            "next": None,
+        }
+
+        with patch("label_tags.subprocess.run", return_value=completed), patch(
+            "label_tags.find_npx",
+            return_value="npx.cmd",
+        ):
+            label = classify_opencode(
+                "opencode/nemotron-3.5-lightning-free",
+                record,
+            )
+
+        self.assertEqual(label, "Poor Data")
 
     def test_gemini_native_response_is_parsed_and_api_key_is_header(self) -> None:
         record = {

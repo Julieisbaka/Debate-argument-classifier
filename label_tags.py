@@ -7,6 +7,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -201,6 +203,16 @@ def extract_label(raw_content: str) -> str:
     if match and match.group(1) in VALID_LABELS:
         return match.group(1)
 
+    match = re.search(
+        r"\blabel\s*[:=]\s*([A-Za-z]+(?:\s+[A-Za-z]+)?)",
+        content,
+        flags=re.I,
+    )
+    if match:
+        label = match.group(1).strip()
+        if label in VALID_LABELS:
+            return label
+
     if content in VALID_LABELS:
         return content
     raise ValueError(f"model returned invalid label response: {raw_content[:300]!r}")
@@ -325,6 +337,66 @@ def classify_groq(
     return extract_label(message["content"])
 
 
+def find_npx() -> str:
+    for name in ("npx.cmd", "npx.exe", "npx"):
+        resolved = shutil.which(name)
+        if resolved:
+            return resolved
+    raise ValueError("npx is not available on PATH")
+
+
+def classify_opencode(
+    model: str,
+    record: dict[str, object],
+) -> str:
+    prompt = (
+        SYSTEM_PROMPT
+        + "\n\n"
+        + user_prompt(record)
+        + '\n\nReturn only {"label":"<one valid label>"}.'
+    )
+    command = [
+        find_npx(),
+        "opencode",
+        "run",
+        "--model",
+        model,
+        "--format",
+        "json",
+        "--archived",
+        prompt,
+    ]
+    completed = subprocess.run(
+        command,
+        cwd=Path.cwd(),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()
+        raise ValueError(f"OpenCode CLI failed ({completed.returncode}): {detail[:500]}")
+
+    text_parts: list[str] = []
+    for line in completed.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        part = event.get("part") if isinstance(event, dict) else None
+        if isinstance(part, dict) and isinstance(part.get("text"), str):
+            text_parts.append(part["text"])
+
+    raw_content = "\n".join(text_parts).strip() or completed.stdout.strip()
+    if not raw_content:
+        raise ValueError("OpenCode CLI returned no text")
+    return extract_label(raw_content)
+
+
 def classify_nvidia(
     endpoint: str,
     model: str,
@@ -435,6 +507,9 @@ def classify_record(
         return classify_ollama(args.endpoint, args.model, record)
 
     env_values = load_env_file(Path(".env"))
+    if args.provider == "opencode":
+        return classify_opencode(args.model, record)
+
     if args.provider == "groq":
         api_key = (
             args.api_key
@@ -504,7 +579,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        choices=("ollama", "openai", "gemini", "nvidia", "groq"),
+        choices=("ollama", "openai", "gemini", "nvidia", "groq", "opencode"),
         default="ollama",
         help="LLM API format.",
     )
