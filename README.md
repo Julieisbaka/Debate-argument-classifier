@@ -85,4 +85,28 @@ Each output line is one labeling-ready JSON record:
 
 `previous` and `next` are always limited to the same block. Missing neighbors
 are represented by `null`, which can later map to the model's `[NONE]` token.
-The reserved `label` field is for the later LLM-assisted labeling stage.
+
+## LLM classification
+
+`label_tags.py` adds a `label` field to a copy of the JSONL dataset and
+appends each result immediately. A stopped run resumes after the last valid
+line in the labeled output:
+
+```powershell
+ollama pull qwen3:8b
+.\.venv\Scripts\python label_tags.py hspolicy26-tags.jsonl -o hspolicy26-tags-labeled.jsonl --model qwen3:8b
+```
+
+For an OpenAI-compatible endpoint:
+
+```powershell
+$env:OPENAI_API_KEY = "..."
+.\.venv\Scripts\python label_tags.py hspolicy26-tags.jsonl `
+  --provider openai `
+  --endpoint "https://api.openai.com/v1/chat/completions" `
+  --model "gpt-4o-mini"
+```
+
+Valid labels are `Link`, `Alternative`, `Plantext`, `Impact`, `Unique`, and
+`Other`. Use `--limit 100` for a bounded batch or `--start-from N` to restart
+at a specific zero-based input index.

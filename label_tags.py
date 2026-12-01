@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Add LLM-generated debate-tag classifications to a JSONL dataset."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Iterable, Iterator
+
+
+VALID_LABELS = ("Link", "Alternative", "Plantext", "Impact", "Unique", "Other")
+DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
+
+SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
+- Link: links and internal links.
+- Alternative: non-policy actions presented in a Kritik.
+- Plantext: plan texts and counterplan texts.
+- Impact: impacts and impact turns.
+- Unique: uniqueness.
+- Other: all remaining argument types.
+
+Use the previous and next tags for context. Previous or next may be null.
+Return exactly one JSON object with this shape:
+{"label":"Link"}
+
+The label must be one of: Link, Alternative, Plantext, Impact, Unique, Other.
+Do not add explanations or Markdown."""
+
+
+def read_jsonl(path: Path) -> Iterator[tuple[int, dict[str, object]]]:
+    with path.open("r", encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            if not isinstance(record, dict):
+                raise ValueError(f"{path}:{line_number}: JSON record must be an object")
+            yield line_number - 1, record
+
+
+def count_valid_output_lines(path: Path) -> int:
+    if not path.exists():
+        return 0
+    count = 0
+    raw_lines = path.read_bytes().splitlines(keepends=True)
+    if raw_lines and not raw_lines[-1].endswith((b"\n", b"\r")):
+        candidate = raw_lines[-1].strip()
+        try:
+            json.loads(candidate)
+            raw_lines[-1] = raw_lines[-1].rstrip(b"\r\n") + b"\n"
+            path.write_bytes(b"".join(raw_lines))
+        except json.JSONDecodeError:
+            last_complete_end = sum(
+                len(line) for line in raw_lines[:-1]
+            )
+            path.write_bytes(path.read_bytes()[:last_complete_end])
+            raw_lines = raw_lines[:-1]
+
+    for line_number, raw_line in enumerate(raw_lines, start=1):
+        if not raw_line.strip():
+            continue
+        record = json.loads(raw_line)
+        if not isinstance(record, dict):
+            raise ValueError(f"{path}:{line_number}: JSON record must be an object")
+        if set(("text", "previous", "next", "label")).issubset(record):
+            if record["label"] not in VALID_LABELS:
+                raise ValueError(
+                    f"{path}:{line_number}: invalid label {record['label']!r}"
+                )
+            count += 1
+        else:
+            raise ValueError(
+                f"{path}:{line_number}: output record has missing required fields"
+            )
+    return count
+
+
+def verify_output_prefix(input_path: Path, output_path: Path, count: int) -> None:
+    if count == 0:
+        return
+    input_records = list(read_jsonl(input_path))
+    if count > len(input_records):
+        raise ValueError(
+            f"checkpoint has {count} records but input has only {len(input_records)}"
+        )
+
+    with output_path.open("r", encoding="utf-8") as handle:
+        output_records = []
+        for line in handle:
+            if line.strip():
+                output_records.append(json.loads(line))
+
+    for index in range(count):
+        _, source = input_records[index]
+        checkpoint = output_records[index]
+        for field in ("text", "previous", "next"):
+            if checkpoint.get(field) != source.get(field):
+                raise ValueError(
+                    f"checkpoint/output mismatch at index {index} for field {field!r}; "
+                    "use --start-from to resume at a different position"
+                )
+
+
+def user_prompt(record: dict[str, object]) -> str:
+    return (
+        "Classify this tag using the previous and next tags as context.\n"
+        + json.dumps(
+            {
+                "previous": record.get("previous"),
+                "text": record.get("text"),
+                "next": record.get("next"),
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
+def extract_label(raw_content: str) -> str:
+    content = raw_content.strip()
+    content = re.sub(r"^```(?:json)?\s*", "", content, flags=re.I)
+    content = re.sub(r"\s*```$", "", content)
+
+    try:
+        parsed = json.loads(content)
+        if isinstance(parsed, dict):
+            label = parsed.get("label")
+            if isinstance(label, str) and label in VALID_LABELS:
+                return label
+    except json.JSONDecodeError:
+        pass
+
+    match = re.search(
+        r'"label"\s*:\s*"([^"]+)"',
+        content,
+        flags=re.I,
+    )
+    if match and match.group(1) in VALID_LABELS:
+        return match.group(1)
+
+    if content in VALID_LABELS:
+        return content
+    raise ValueError(f"model returned invalid label response: {raw_content[:300]!r}")
+
+
+def post_json(url: str, payload: dict[str, object], api_key: str | None) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=180) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    if not isinstance(result, dict):
+        raise ValueError("LLM endpoint returned non-object JSON")
+    return result
+
+
+def classify_ollama(
+    endpoint: str,
+    model: str,
+    record: dict[str, object],
+) -> str:
+    payload = {
+        "model": model,
+        "stream": False,
+        "options": {"temperature": 0},
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt(record)},
+        ],
+    }
+    response = post_json(endpoint, payload, None)
+    message = response.get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError(f"Ollama response missing message.content: {response}")
+    return extract_label(message["content"])
+
+
+def classify_openai(
+    endpoint: str,
+    model: str,
+    record: dict[str, object],
+    api_key: str,
+) -> str:
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt(record)},
+        ],
+    }
+    response = post_json(endpoint, payload, api_key)
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError(f"OpenAI-compatible response missing choices: {response}")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError(f"OpenAI-compatible response missing message.content: {response}")
+    return extract_label(message["content"])
+
+
+def classify_record(
+    args: argparse.Namespace,
+    record: dict[str, object],
+) -> str:
+    if not isinstance(record.get("text"), str):
+        raise ValueError("input record 'text' must be a string")
+
+    if args.provider == "ollama":
+        return classify_ollama(args.endpoint, args.model, record)
+
+    api_key = args.api_key or os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("OpenAI-compatible provider requires --api-key or OPENAI_API_KEY")
+    return classify_openai(args.endpoint, args.model, record, api_key)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Classify JSONL debate tags with an Ollama or OpenAI-compatible LLM."
+    )
+    parser.add_argument(
+        "input",
+        nargs="?",
+        type=Path,
+        default=Path("hspolicy26-tags.jsonl"),
+        help="Unlabeled input JSONL.",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=Path("hspolicy26-tags-labeled.jsonl"),
+        help="Append-only labeled checkpoint JSONL.",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=("ollama", "openai"),
+        default="ollama",
+        help="LLM API format.",
+    )
+    parser.add_argument(
+        "--endpoint",
+        help="Chat endpoint URL. Ollama defaults to http://localhost:11434/api/chat.",
+    )
+    parser.add_argument(
+        "--model",
+        default="qwen3:8b",
+        help="Model name passed to the provider.",
+    )
+    parser.add_argument(
+        "--api-key",
+        help="OpenAI-compatible API key (or set OPENAI_API_KEY).",
+    )
+    parser.add_argument(
+        "--start-from",
+        type=int,
+        default=None,
+        help="Zero-based input index. Default resumes after the existing output count.",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of new classifications to write.",
+    )
+    parser.add_argument(
+        "--retry-count",
+        type=int,
+        default=3,
+        help="API retry attempts per tag.",
+    )
+    parser.add_argument(
+        "--retry-delay",
+        type=float,
+        default=1.0,
+        help="Seconds between retries.",
+    )
+    args = parser.parse_args(argv)
+    args.endpoint = args.endpoint or (
+        DEFAULT_OLLAMA_URL
+        if args.provider == "ollama"
+        else "https://api.openai.com/v1/chat/completions"
+    )
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1")
+    if args.start_from is not None and args.start_from < 0:
+        parser.error("--start-from must be at least 0")
+    if args.retry_count < 1:
+        parser.error("--retry-count must be at least 1")
+    return args
+
+
+def run(args: argparse.Namespace) -> int:
+    existing_count = count_valid_output_lines(args.output)
+    start_index = (
+        args.start_from
+        if args.start_from is not None
+        else existing_count
+    )
+    if args.start_from is None:
+        verify_output_prefix(args.input, args.output, existing_count)
+
+    processed = 0
+    for input_index, record in read_jsonl(args.input):
+        if input_index < start_index:
+            continue
+        if args.limit is not None and processed >= args.limit:
+            break
+
+        label: str | None = None
+        last_error: Exception | None = None
+        for attempt in range(1, args.retry_count + 1):
+            try:
+                label = classify_record(args, record)
+                break
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                json.JSONDecodeError,
+                ValueError,
+            ) as error:
+                last_error = error
+                if attempt < args.retry_count:
+                    time.sleep(args.retry_delay)
+
+        if label is None:
+            raise RuntimeError(
+                f"failed to classify input index {input_index} after "
+                f"{args.retry_count} attempts: {last_error}"
+            )
+
+        labeled = {
+            "text": record["text"],
+            "previous": record.get("previous"),
+            "next": record.get("next"),
+            "label": label,
+        }
+        with args.output.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(labeled, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        processed += 1
+        if processed == 1 or processed % 25 == 0:
+            print(
+                f"classified {processed} new tag(s); "
+                f"input index {input_index}; label {label}",
+                flush=True,
+            )
+
+    print(
+        f"done: wrote {processed} new tag(s); "
+        f"output has {count_valid_output_lines(args.output)} labeled tag(s)",
+        flush=True,
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        return run(parse_args(argv))
+    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(f"error: {error}") from error
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
