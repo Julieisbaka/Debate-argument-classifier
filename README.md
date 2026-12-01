@@ -24,12 +24,17 @@ An input directory is also accepted:
 .\.venv\Scripts\python debate_tag_parser.py path\to\briefs --recursive -o tags.jsonl
 ```
 
-By default, candidate tags are:
+By default, candidate tags are paragraphs using any of these Word styles:
 
-- paragraphs using a Word style named `Tag`;
-- paragraphs whose non-empty runs are all bold.
+- `Tag`
+- `Heading 4`
+- `Analytic`
+- `Undertag`
 
-Heading styles (`Heading 1` through `Heading 6`) start a new argument block.
+Paragraphs whose non-empty runs are all bold are also treated as candidate
+tags for briefs that apply direct formatting.
+
+Heading styles (`Heading 1` through `Heading 3`) start a new argument block.
 The literal paragraphs `START_OF_BLOCK` and `END_OF_BLOCK` can be inserted
 where Word headings do not represent document structure. Boundary markers
 are not emitted as tags.
@@ -39,6 +44,7 @@ Tag and boundary conventions can be adapted to a brief format:
 ```powershell
 .\.venv\Scripts\python debate_tag_parser.py brief.docx `
   --tag-style "Card Tag" `
+  --tag-style "Pocket" `
   --heading-pattern "^Argument Heading$" `
   --tag-pattern "^\d+[A-Z]?\." `
   --start-marker "START_OF_BLOCK" `
@@ -56,6 +62,7 @@ Each output line is one labeling-ready JSON record:
   "block_title": "1NC Disadvantage",
   "tag_index": 0,
   "paragraph_index": 4,
+  "tag_style": "Heading 4",
   "text": "The plan causes warming.",
   "previous": null,
   "next": "Extinction outweighs every competing impact.",

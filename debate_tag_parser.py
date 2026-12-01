@@ -17,7 +17,8 @@ from docx.text.paragraph import Paragraph
 
 
 DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
-DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-6]$"
+DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
+DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class SourceParagraph:
 class Tag:
     text: str
     position: int
+    style: str
 
 
 @dataclass
@@ -112,13 +114,14 @@ def marker_kind(text: str, markers: tuple[str, str]) -> str | None:
 def parse_blocks(
     paragraphs: Sequence[SourceParagraph],
     *,
-    tag_style: str,
+    tag_styles: Sequence[str],
     heading_pattern: str,
     tag_pattern: str | None,
     markers: tuple[str, str],
 ) -> list[Block]:
     heading_re = re.compile(heading_pattern, re.IGNORECASE)
     tag_re = re.compile(tag_pattern, re.IGNORECASE) if tag_pattern else None
+    normalized_tag_styles = {style.strip().casefold() for style in tag_styles if style.strip()}
     blocks: list[Block] = []
     block: Block | None = None
 
@@ -149,12 +152,18 @@ def parse_blocks(
             continue
 
         is_tag = (
-            paragraph.style.casefold() == tag_style.casefold()
+            paragraph.style.casefold() in normalized_tag_styles
             or paragraph.fully_bold
             or (tag_re is not None and tag_re.search(paragraph.text) is not None)
         )
-        if is_tag:
-            ensure_block().tags.append(Tag(text=paragraph.text, position=paragraph.position))
+        if is_tag and any(character.isalnum() for character in paragraph.text):
+            ensure_block().tags.append(
+                Tag(
+                    text=paragraph.text,
+                    position=paragraph.position,
+                    style=paragraph.style,
+                )
+            )
 
     finish_block()
     return blocks
@@ -170,6 +179,7 @@ def records_for_document(path: Path, blocks: Sequence[Block]) -> Iterator[dict[s
                 "block_title": block.title,
                 "tag_index": tag_index,
                 "paragraph_index": tag.position,
+                "tag_style": tag.style,
                 "text": tag.text,
                 "previous": block.tags[tag_index - 1].text if tag_index > 0 else None,
                 "next": (
@@ -216,8 +226,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--tag-style",
-        default="Tag",
-        help='Word paragraph style considered a tag (default: "Tag").',
+        action="append",
+        dest="tag_styles",
+        metavar="STYLE",
+        help=(
+            "Word paragraph style considered a tag. Repeat this option to add "
+            f"styles; defaults: {', '.join(DEFAULT_TAG_STYLES)}."
+        ),
     )
     parser.add_argument(
         "--heading-pattern",
@@ -256,7 +271,7 @@ def run(args: argparse.Namespace) -> int:
         for path in files:
             blocks = parse_blocks(
                 read_paragraphs(path),
-                tag_style=args.tag_style,
+                tag_styles=(*DEFAULT_TAG_STYLES, *(args.tag_styles or ())),
                 heading_pattern=args.heading_pattern,
                 tag_pattern=args.tag_pattern,
                 markers=(args.start_marker, args.end_marker),
