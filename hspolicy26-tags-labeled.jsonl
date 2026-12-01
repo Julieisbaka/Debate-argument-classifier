@@ -19,3 +19,4 @@
 {"text": "The United States federal government should establish a single payer national health insurance in the United States.", "previous": "Thus we affirm:", "next": null, "label": "Plantext"}
 {"text": "Advantage 2 is BIOSECURITY.", "previous": null, "next": "Scenario 1 is BIOTERROR.", "label": "Impact"}
 {"text": "Scenario 1 is BIOTERROR.", "previous": "Advantage 2 is BIOSECURITY.", "next": "Revisionist adversaries threaten a bioattack now---Russia's and North Korea's opaque offensive programs and China's dual-use ecosystem prove.", "label": "Other"}
+{"text": "Revisionist adversaries threaten a bioattack now---Russia's and North Korea's opaque offensive programs and China's dual-use ecosystem prove.", "previous": "Scenario 1 is BIOTERROR.", "next": "Bioterror is likely and circumvents defense.", "label": "Unique"}
