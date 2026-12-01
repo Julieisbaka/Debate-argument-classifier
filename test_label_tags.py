@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from label_tags import (
-    VALID_LABELS,
     count_valid_output_lines,
     extract_label,
     classify_gemini,
