@@ -25,6 +25,7 @@ VALID_LABELS = (
 )
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+DEFAULT_GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 - Link: links and internal links.
@@ -297,6 +298,33 @@ def classify_openai(
     return extract_label(message["content"])
 
 
+def classify_groq(
+    endpoint: str,
+    model: str,
+    record: dict[str, object],
+    api_key: str,
+) -> str:
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt(record)},
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    response = post_json(endpoint, payload, api_key)
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        if "error" in response:
+            raise ValueError(f"Groq API error: {response['error']}")
+        raise ValueError(f"Groq response missing choices: {response}")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError(f"Groq response missing message.content: {response}")
+    return extract_label(message["content"])
+
+
 def classify_nvidia(
     endpoint: str,
     model: str,
@@ -407,6 +435,18 @@ def classify_record(
         return classify_ollama(args.endpoint, args.model, record)
 
     env_values = load_env_file(Path(".env"))
+    if args.provider == "groq":
+        api_key = (
+            args.api_key
+            or os.environ.get("GROQ_API_KEY")
+            or env_values.get("GROQ")
+        )
+        if not api_key:
+            raise ValueError(
+                "Groq provider requires --api-key, GROQ_API_KEY, or GROQ in .env"
+            )
+        return classify_groq(args.endpoint, args.model, record, api_key)
+
     if args.provider == "nvidia":
         api_key = (
             args.api_key
@@ -464,7 +504,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        choices=("ollama", "openai", "gemini", "nvidia"),
+        choices=("ollama", "openai", "gemini", "nvidia", "groq"),
         default="ollama",
         help="LLM API format.",
     )
@@ -510,6 +550,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--model is required")
     if args.provider == "ollama":
         args.endpoint = args.endpoint or DEFAULT_OLLAMA_URL
+    elif args.provider == "groq":
+        args.endpoint = args.endpoint or DEFAULT_GROQ_URL
     elif args.provider == "nvidia":
         args.endpoint = args.endpoint or DEFAULT_NVIDIA_URL
     elif args.provider == "gemini":

@@ -8,6 +8,7 @@ from label_tags import (
     count_valid_output_lines,
     extract_label,
     classify_gemini,
+    classify_groq,
     load_env_file,
     SYSTEM_PROMPT,
     user_prompt,
@@ -99,6 +100,30 @@ class LabelTagsTests(unittest.TestCase):
             env_path.write_text('API="test-key"\nOTHER=value\n', encoding="utf-8")
             values = load_env_file(env_path)
             self.assertEqual(values["API"], "test-key")
+
+    def test_groq_response_is_parsed(self) -> None:
+        record = {
+            "text": "The plan cuts healthcare costs.",
+            "previous": None,
+            "next": "Lower costs prevent fiscal collapse.",
+        }
+        response = {
+            "choices": [
+                {"message": {"content": '{"label":"Link"}'}}
+            ]
+        }
+        with patch("label_tags.post_json", return_value=response) as post:
+            label = classify_groq(
+                "https://api.groq.com/openai/v1/chat/completions",
+                "openai/gpt-oss-120b",
+                record,
+                "test-key",
+            )
+
+        self.assertEqual(label, "Link")
+        payload = post.call_args.args[1]
+        self.assertEqual(payload["model"], "openai/gpt-oss-120b")
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
 
     def test_gemini_native_response_is_parsed_and_api_key_is_header(self) -> None:
         record = {
