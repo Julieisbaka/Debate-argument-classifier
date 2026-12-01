@@ -2,11 +2,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from label_tags import (
     VALID_LABELS,
     count_valid_output_lines,
     extract_label,
+    classify_gemini,
+    load_env_file,
     verify_output_prefix,
 )
 
@@ -64,6 +67,41 @@ class LabelTagsTests(unittest.TestCase):
 
             self.assertEqual(count_valid_output_lines(output_path), 1)
             self.assertTrue(output_path.read_text(encoding="utf-8").endswith("\n"))
+
+    def test_env_api_name_is_loaded_without_hardcoding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env_path = Path(directory) / ".env"
+            env_path.write_text('API="test-key"\nOTHER=value\n', encoding="utf-8")
+            values = load_env_file(env_path)
+            self.assertEqual(values["API"], "test-key")
+
+    def test_gemini_native_response_is_parsed_and_api_key_is_header(self) -> None:
+        record = {
+            "text": "The plan solves climate change.",
+            "previous": None,
+            "next": None,
+        }
+        response = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": '{"label":"Impact"}'}]
+                    }
+                }
+            ]
+        }
+        with patch("label_tags.post_json", return_value=response) as post:
+            label = classify_gemini(
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                "gemini-3.5-flash-lite",
+                record,
+                "test-key",
+            )
+
+        self.assertEqual(label, "Impact")
+        args = post.call_args
+        self.assertIn("gemini-3.5-flash-lite", args.args[0])
+        self.assertEqual(args.args[3], {"x-goog-api-key": "test-key"})
 
 
 if __name__ == "__main__":

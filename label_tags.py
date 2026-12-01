@@ -17,6 +17,7 @@ from typing import Iterable, Iterator
 
 VALID_LABELS = ("Link", "Alternative", "Plantext", "Impact", "Unique", "Other")
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 - Link: links and internal links.
@@ -149,11 +150,38 @@ def extract_label(raw_content: str) -> str:
     raise ValueError(f"model returned invalid label response: {raw_content[:300]!r}")
 
 
-def post_json(url: str, payload: dict[str, object], api_key: str | None) -> dict:
+def load_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def post_json(
+    url: str,
+    payload: dict[str, object],
+    api_key: str | None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict:
     data = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if extra_headers:
+        headers.update(extra_headers)
     request = urllib.request.Request(
         url,
         data=data,
@@ -212,6 +240,70 @@ def classify_openai(
     return extract_label(message["content"])
 
 
+def classify_gemini(
+    endpoint: str,
+    model: str,
+    record: dict[str, object],
+    api_key: str,
+) -> str:
+    payload = {
+        "systemInstruction": {
+            "parts": [{"text": SYSTEM_PROMPT}],
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": user_prompt(record)}],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "enum": list(VALID_LABELS),
+                    }
+                },
+                "required": ["label"],
+            },
+        },
+    }
+    url = endpoint
+    if "{model}" in url:
+        url = url.replace("{model}", model)
+    elif not url.endswith(":generateContent"):
+        url = f"{url.rstrip('/')}/models/{model}:generateContent"
+
+    response = post_json(
+        url,
+        payload,
+        None,
+        {"x-goog-api-key": api_key},
+    )
+    candidates = response.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        if "error" in response:
+            raise ValueError(f"Gemini API error: {response['error']}")
+        raise ValueError(f"Gemini response missing candidates: {response}")
+    content = candidates[0].get("content")
+    if not isinstance(content, dict):
+        raise ValueError(f"Gemini response missing content: {response}")
+    parts = content.get("parts")
+    if not isinstance(parts, list):
+        raise ValueError(f"Gemini response missing content parts: {response}")
+    text_parts = [
+        part.get("text")
+        for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ]
+    if not text_parts:
+        raise ValueError(f"Gemini response missing text: {response}")
+    return extract_label("\n".join(text_parts))
+
+
 def classify_record(
     args: argparse.Namespace,
     record: dict[str, object],
@@ -222,7 +314,25 @@ def classify_record(
     if args.provider == "ollama":
         return classify_ollama(args.endpoint, args.model, record)
 
-    api_key = args.api_key or os.environ.get("OPENAI_API_KEY")
+    env_values = load_env_file(Path(".env"))
+    if args.provider == "gemini":
+        api_key = (
+            args.api_key
+            or os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+            or env_values.get("API")
+        )
+        if not api_key:
+            raise ValueError(
+                "Gemini provider requires --api-key, GEMINI_API_KEY, GOOGLE_API_KEY, or API in .env"
+            )
+        return classify_gemini(args.endpoint, args.model, record, api_key)
+
+    api_key = (
+        args.api_key
+        or os.environ.get("OPENAI_API_KEY")
+        or env_values.get("OPENAI_API_KEY")
+    )
     if not api_key:
         raise ValueError("OpenAI-compatible provider requires --api-key or OPENAI_API_KEY")
     return classify_openai(args.endpoint, args.model, record, api_key)
@@ -248,7 +358,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        choices=("ollama", "openai"),
+        choices=("ollama", "openai", "gemini"),
         default="ollama",
         help="LLM API format.",
     )
@@ -258,12 +368,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        default="qwen3:8b",
+        default=None,
         help="Model name passed to the provider.",
     )
     parser.add_argument(
         "--api-key",
-        help="OpenAI-compatible API key (or set OPENAI_API_KEY).",
+        help="Provider API key (or use the provider environment variable / .env).",
     )
     parser.add_argument(
         "--start-from",
@@ -290,11 +400,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Seconds between retries.",
     )
     args = parser.parse_args(argv)
-    args.endpoint = args.endpoint or (
-        DEFAULT_OLLAMA_URL
-        if args.provider == "ollama"
-        else "https://api.openai.com/v1/chat/completions"
-    )
+    if args.provider == "ollama":
+        args.model = args.model or "qwen3:8b"
+        args.endpoint = args.endpoint or DEFAULT_OLLAMA_URL
+    elif args.provider == "gemini":
+        args.model = args.model or DEFAULT_GEMINI_MODEL
+        args.endpoint = args.endpoint or (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "{model}:generateContent"
+        )
+    else:
+        args.model = args.model or "gpt-4o-mini"
+        args.endpoint = args.endpoint or "https://api.openai.com/v1/chat/completions"
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     if args.start_from is not None and args.start_from < 0:
