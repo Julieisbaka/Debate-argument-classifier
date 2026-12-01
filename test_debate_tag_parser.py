@@ -14,14 +14,14 @@ class DebateTagParserTests(unittest.TestCase):
         document.add_heading("First Argument", level=1)
 
         first = document.add_paragraph()
-        first.add_run("The plan solves.").bold = True
+        first.add_run("The federal plan solves healthcare costs.").bold = True
         document.add_paragraph("Evidence that is not a tag.")
         second = document.add_paragraph()
-        second.add_run("No material disadvantage.").bold = True
+        second.add_run("There is no material disadvantage.").bold = True
 
         document.add_heading("Second Argument", level=1)
         third = document.add_paragraph()
-        third.add_run("Kritic alternative fails.").bold = True
+        third.add_run("The kritik alternative fails its framework.").bold = True
         document.save(path)
 
     def test_neighbors_do_not_cross_heading_boundaries(self) -> None:
@@ -40,14 +40,20 @@ class DebateTagParserTests(unittest.TestCase):
             self.assertEqual(
                 [record["text"] for record in records],
                 [
-                    "The plan solves.",
-                    "No material disadvantage.",
-                    "Kritic alternative fails.",
+                    "The federal plan solves healthcare costs.",
+                    "There is no material disadvantage.",
+                    "The kritik alternative fails its framework.",
                 ],
             )
             self.assertIsNone(records[0]["previous"])
-            self.assertEqual(records[0]["next"], "No material disadvantage.")
-            self.assertEqual(records[1]["previous"], "The plan solves.")
+            self.assertEqual(
+                records[0]["next"],
+                "There is no material disadvantage.",
+            )
+            self.assertEqual(
+                records[1]["previous"],
+                "The federal plan solves healthcare costs.",
+            )
             self.assertIsNone(records[1]["next"])
             self.assertIsNone(records[2]["previous"])
             self.assertIsNone(records[2]["next"])
@@ -61,7 +67,7 @@ class DebateTagParserTests(unittest.TestCase):
             document.add_heading("1AC", level=1)
             document.add_heading("Advantage", level=2)
             document.add_heading("Costs", level=3)
-            document.add_paragraph("Advantage 1 is costs.", style="Heading 4")
+            document.add_paragraph("Advantage one is rising costs.", style="Heading 4")
             document.add_paragraph("The impact turns the link.", style="Heading 4")
             document.save(source)
 
@@ -73,7 +79,7 @@ class DebateTagParserTests(unittest.TestCase):
 
             self.assertEqual(len(records), 2)
             self.assertEqual(records[0]["next"], "The impact turns the link.")
-            self.assertEqual(records[1]["previous"], "Advantage 1 is costs.")
+            self.assertEqual(records[1]["previous"], "Advantage one is rising costs.")
 
     def test_explicit_end_marker_stops_context(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -81,7 +87,11 @@ class DebateTagParserTests(unittest.TestCase):
             source = root / "sample.docx"
             output = root / "tags.jsonl"
             document = Document()
-            for text in ("First argument tag", "END_OF_BLOCK", "Second argument tag"):
+            for text in (
+                "First argument tag solves",
+                "END_OF_BLOCK",
+                "Second argument tag solves",
+            ):
                 paragraph = document.add_paragraph()
                 paragraph.add_run(text).bold = True
             document.save(source)
@@ -105,7 +115,7 @@ class DebateTagParserTests(unittest.TestCase):
             document.add_heading("Argument", level=1)
             artifact = document.add_paragraph()
             artifact.add_run(";").bold = True
-            document.add_paragraph("A real tag", style="Heading 4")
+            document.add_paragraph("This is a real tag", style="Heading 4")
             document.save(source)
 
             main([str(source), "-o", str(output)])
@@ -114,7 +124,10 @@ class DebateTagParserTests(unittest.TestCase):
                 for line in output.read_text(encoding="utf-8").splitlines()
             ]
 
-            self.assertEqual([record["text"] for record in records], ["A real tag"])
+            self.assertEqual(
+                [record["text"] for record in records],
+                ["This is a real tag"],
+            )
 
     def test_short_current_tag_is_removed_but_short_neighbors_remain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -123,7 +136,7 @@ class DebateTagParserTests(unittest.TestCase):
             output = root / "tags.jsonl"
             document = Document()
             document.add_heading("Argument", level=1)
-            for text in ("A", "A retained current tag", "B"):
+            for text in ("A short", "A retained current tag has enough", "B short"):
                 document.add_paragraph(text, style="Heading 4")
             document.save(source)
 
@@ -134,10 +147,35 @@ class DebateTagParserTests(unittest.TestCase):
             ]
 
             self.assertEqual(
-                [record["text"] for record in records], ["A retained current tag"]
+                [record["text"] for record in records],
+                ["A retained current tag has enough"],
             )
-            self.assertEqual(records[0]["previous"], "A")
-            self.assertEqual(records[0]["next"], "B")
+            self.assertEqual(records[0]["previous"], "A short")
+            self.assertEqual(records[0]["next"], "B short")
+
+    def test_number_does_not_replace_a_missing_word(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sample.docx"
+            output = root / "tags.jsonl"
+            document = Document()
+            document.add_heading("Argument", level=1)
+            document.add_paragraph("Plan 1", style="Heading 4")
+            document.add_paragraph("Impact Turn 2", style="Heading 4")
+            document.add_paragraph("This tag has", style="Heading 4")
+            document.add_paragraph("This is a real tag", style="Heading 4")
+            document.save(source)
+
+            main([str(source), "-o", str(output)])
+            records = [
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
+            ]
+
+            self.assertEqual(
+                [record["text"] for record in records],
+                ["This is a real tag"],
+            )
 
     def test_duplicate_detection_uses_the_complete_context(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -148,21 +186,27 @@ class DebateTagParserTests(unittest.TestCase):
                 document.add_heading("Argument", level=1)
                 near_duplicate = name == "two.docx"
                 document.add_paragraph(
-                    "Previos context one" if near_duplicate else "Previous context one",
+                    "Previos context one remains"
+                    if near_duplicate
+                    else "Previous context one remains",
                     style="Heading 4",
                 )
                 document.add_paragraph(
                     (
-                        "Repeated curent argument"
+                        "Repeated curent argument remains"
                         if near_duplicate
-                        else "Repeated current argument"
+                        else "Repeated current argument remains"
                     ),
                     style="Heading 4",
                 )
                 next_text = (
-                    "Different ending entirely"
+                    "Different ending remains entirely"
                     if name == "three.docx"
-                    else ("Next contect one" if near_duplicate else "Next context one")
+                    else (
+                        "Next contect one remains"
+                        if near_duplicate
+                        else "Next context one remains"
+                    )
                 )
                 document.add_paragraph(next_text, style="Heading 4")
                 document.save(root / name)

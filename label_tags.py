@@ -14,7 +14,15 @@ import urllib.request
 from pathlib import Path
 from typing import Iterator
 
-VALID_LABELS = ("Link", "Alternative", "Plantext", "Impact", "Unique", "Other")
+VALID_LABELS = (
+    "Link",
+    "Alternative",
+    "Plantext",
+    "Impact",
+    "Unique",
+    "Other",
+    "Poor Data",
+)
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 
@@ -25,14 +33,22 @@ SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 - Impact: impacts and impact turns.
 - Unique: uniqueness.
 - Other: all remaining argument types.
+- Poor Data: the current tag has little useful semantic information, is mainly
+  numbering/formatting/citation/editorial text, or is not usable training data.
 
 You must classify the tag in the "current" field. The "previous" and "next"
 fields are neighboring context only. Previous or next may be null.
 Do not classify the previous or next tag.
+Do not force an uncertain tag into a substantive category. Use Other when it
+is a real argument type but none of the five substantive categories fits.
+Use Poor Data when the current tag itself has little semantic information or
+is unlikely to be useful for classification. Be decisive: do not label fewer
+than all possible categories merely to be safe.
 Return exactly one JSON object with this shape:
 {"label":"Link"}
 
-The label must be one of: Link, Alternative, Plantext, Impact, Unique, Other.
+The label must be one of: Link, Alternative, Plantext, Impact, Unique, Other,
+Poor Data.
 Do not add explanations or Markdown."""
 
 

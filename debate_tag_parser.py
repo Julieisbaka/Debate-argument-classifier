@@ -22,7 +22,7 @@ from docx.text.paragraph import Paragraph
 DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
 DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
 DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
-DEFAULT_MIN_WORDS = 3
+DEFAULT_MIN_WORDS = 4
 DEFAULT_MAX_TAG_WORDS = 150
 DEFAULT_MAX_CONTEXT_WORDS = 200
 DEFAULT_DUPLICATE_THRESHOLD = 0.95
@@ -149,6 +149,11 @@ class ContextDuplicateTracker:
 def normalize_text(text: str) -> str:
     """Collapse Word line breaks and repeated whitespace."""
     return " ".join(text.replace("\u00a0", " ").split())
+
+
+def count_alphabetic_words(text: str) -> int:
+    """Count lexical words while excluding standalone numbers and symbols."""
+    return len(re.findall(r"[A-Za-z]+(?:[-'][A-Za-z]+)*", text))
 
 
 def quality_rejection_reason(text: str) -> str | None:
@@ -454,7 +459,7 @@ def run(args: argparse.Namespace) -> int:
                 print(f"warning: no candidate tags found in {path}", file=sys.stderr)
             block_count += sum(bool(block.tags) for block in blocks)
             for record in records:
-                if len(str(record["text"]).split()) < args.min_words:
+                if count_alphabetic_words(str(record["text"])) < args.min_words:
                     short_tag_count += 1
                     continue
                 rejection = quality_rejection_reason(str(record["text"]))

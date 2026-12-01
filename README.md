@@ -39,8 +39,10 @@ The literal paragraphs `START_OF_BLOCK` and `END_OF_BLOCK` can be inserted
 where Word headings do not represent document structure. Boundary markers
 are not emitted as tags.
 
-Before output, current tags with fewer than three whitespace-delimited words
-are removed. This filter only applies to the current `text`; short previous
+Before output, current tags with fewer than four alphabetic words
+are removed. Standalone numbers do not count as words, so tags such as
+`Plan 1` or `Impact Turn 2` are removed. This filter only applies to the
+current `text`; short previous
 or next tags remain in the context of retained records. Records are also
 removed when `previous`, `text`, and `next` total more than 200 words.
 `null` neighbors contribute zero words. Current tags longer than 150 words
@@ -108,5 +110,6 @@ $env:OPENAI_API_KEY = "..."
 ```
 
 Valid labels are `Link`, `Alternative`, `Plantext`, `Impact`, `Unique`, and
-`Other`. Use `--limit 100` for a bounded batch or `--start-from N` to restart
-at a specific zero-based input index.
+`Other`, plus `Poor Data` for tags with little semantic or training value.
+Use `--limit 100` for a bounded batch or `--start-from N` to restart at a
+specific zero-based input index.
