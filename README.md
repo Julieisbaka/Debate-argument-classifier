@@ -1,0 +1,70 @@
+# Debate Argument Tag Extractor
+
+This repository currently provides the document parsing stage for a local
+DeBERTa-v3 debate-tag classifier. It extracts candidate tags from Word
+documents and assigns neighboring context without crossing argument
+boundaries.
+
+## Setup
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+```
+
+## Usage
+
+```powershell
+.\.venv\Scripts\python debate_tag_parser.py path\to\brief.docx -o tags.jsonl
+```
+
+An input directory is also accepted:
+
+```powershell
+.\.venv\Scripts\python debate_tag_parser.py path\to\briefs --recursive -o tags.jsonl
+```
+
+By default, candidate tags are:
+
+- paragraphs using a Word style named `Tag`;
+- paragraphs whose non-empty runs are all bold.
+
+Heading styles (`Heading 1` through `Heading 6`) start a new argument block.
+The literal paragraphs `START_OF_BLOCK` and `END_OF_BLOCK` can be inserted
+where Word headings do not represent document structure. Boundary markers
+are not emitted as tags.
+
+Tag and boundary conventions can be adapted to a brief format:
+
+```powershell
+.\.venv\Scripts\python debate_tag_parser.py brief.docx `
+  --tag-style "Card Tag" `
+  --heading-pattern "^Argument Heading$" `
+  --tag-pattern "^\d+[A-Z]?\." `
+  --start-marker "START_OF_BLOCK" `
+  --end-marker "END_OF_BLOCK" `
+  -o tags.jsonl
+```
+
+Each output line is one labeling-ready JSON record:
+
+```json
+{
+  "source": "brief.docx",
+  "block_id": "brief:1",
+  "block_index": 1,
+  "block_title": "1NC Disadvantage",
+  "tag_index": 0,
+  "paragraph_index": 4,
+  "text": "The plan causes warming.",
+  "previous": null,
+  "next": "Extinction outweighs every competing impact.",
+  "start_of_block": true,
+  "end_of_block": false,
+  "label": null
+}
+```
+
+`previous` and `next` are always limited to the same block. Missing neighbors
+are represented by `null`, which can later map to the model's `[NONE]` token.
+The reserved `label` field is for the later LLM-assisted labeling stage.
