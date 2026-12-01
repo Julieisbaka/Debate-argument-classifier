@@ -39,6 +39,17 @@ The literal paragraphs `START_OF_BLOCK` and `END_OF_BLOCK` can be inserted
 where Word headings do not represent document structure. Boundary markers
 are not emitted as tags.
 
+Before output, current tags with fewer than three whitespace-delimited words
+are removed. This filter only applies to the current `text`; short previous
+or next tags remain in the context of retained records.
+
+Duplicate records are removed when all three context values (`previous`,
+`text`, and `next`) are identical after case, punctuation, and whitespace
+normalization, or are at least 96% similar. Repeated current tags with
+different surrounding context are retained. Use `--min-words` and
+`--dedupe-threshold` to change these defaults; a threshold of `0` enables
+exact-only duplicate detection.
+
 Tag and boundary conventions can be adapted to a brief format:
 
 ```powershell

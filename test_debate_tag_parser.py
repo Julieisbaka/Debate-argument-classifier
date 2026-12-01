@@ -79,7 +79,7 @@ class DebateTagParserTests(unittest.TestCase):
             source = root / "sample.docx"
             output = root / "tags.jsonl"
             document = Document()
-            for text in ("First tag", "END_OF_BLOCK", "Second tag"):
+            for text in ("First argument tag", "END_OF_BLOCK", "Second argument tag"):
                 paragraph = document.add_paragraph()
                 paragraph.add_run(text).bold = True
             document.save(source)
@@ -111,6 +111,70 @@ class DebateTagParserTests(unittest.TestCase):
             ]
 
             self.assertEqual([record["text"] for record in records], ["A real tag"])
+
+    def test_short_current_tag_is_removed_but_short_neighbors_remain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sample.docx"
+            output = root / "tags.jsonl"
+            document = Document()
+            document.add_heading("Argument", level=1)
+            for text in ("A", "A retained current tag", "B"):
+                document.add_paragraph(text, style="Heading 4")
+            document.save(source)
+
+            main([str(source), "-o", str(output)])
+            records = [
+                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+            ]
+
+            self.assertEqual([record["text"] for record in records], ["A retained current tag"])
+            self.assertEqual(records[0]["previous"], "A")
+            self.assertEqual(records[0]["next"], "B")
+
+    def test_duplicate_detection_uses_the_complete_context(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "tags.jsonl"
+            for name in ("one.docx", "two.docx", "three.docx"):
+                document = Document()
+                document.add_heading("Argument", level=1)
+                near_duplicate = name == "two.docx"
+                document.add_paragraph(
+                    "Previos context one" if near_duplicate else "Previous context one",
+                    style="Heading 4",
+                )
+                document.add_paragraph(
+                    "Repeated curent argument"
+                    if near_duplicate
+                    else "Repeated current argument",
+                    style="Heading 4",
+                )
+                next_text = (
+                    "Different ending entirely"
+                    if name == "three.docx"
+                    else ("Next contect one" if near_duplicate else "Next context one")
+                )
+                document.add_paragraph(next_text, style="Heading 4")
+                document.save(root / name)
+
+            main([
+                str(root / "one.docx"),
+                str(root / "two.docx"),
+                str(root / "three.docx"),
+                "--dedupe-threshold",
+                "0.93",
+                "-o",
+                str(output),
+            ])
+            records = [
+                json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+            ]
+
+            repeated = [
+                record for record in records if record["text"].startswith("Repeated cur")
+            ]
+            self.assertEqual(len(repeated), 2)
 
 
 if __name__ == "__main__":

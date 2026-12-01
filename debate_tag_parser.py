@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+from difflib import SequenceMatcher
 import json
 import re
 import sys
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
@@ -20,6 +22,8 @@ from docx.text.paragraph import Paragraph
 DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
 DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
 DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
+DEFAULT_MIN_WORDS = 3
+DEFAULT_DUPLICATE_THRESHOLD = 0.96
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,79 @@ class Tag:
 class Block:
     title: str | None
     tags: list[Tag]
+
+
+class ContextDuplicateTracker:
+    """Track exact and near-identical previous/current/next context triples."""
+
+    def __init__(self, similarity_threshold: float) -> None:
+        self.similarity_threshold = similarity_threshold
+        self.exact: set[tuple[str | None, str | None, str | None]] = set()
+        self.candidates: dict[
+            tuple[str, int, int, int],
+            list[tuple[str | None, str | None, str | None]],
+        ] = {}
+
+    @staticmethod
+    def normalize_component(value: object) -> str | None:
+        if value is None:
+            return None
+        return " ".join(re.findall(r"\w+", str(value).casefold()))
+
+    def is_duplicate(self, record: dict[str, object]) -> bool:
+        context = (
+            self.normalize_component(record["previous"]),
+            self.normalize_component(record["text"]),
+            self.normalize_component(record["next"]),
+        )
+        if context in self.exact:
+            return True
+
+        current = context[1] or ""
+
+        if self.similarity_threshold > 0:
+            for bucket in self._nearby_buckets(context):
+                for existing in self.candidates.get(bucket, ()):
+                    if all(
+                        self._components_similar(left, right)
+                        for left, right in zip(existing, context)
+                    ):
+                        return True
+
+        self.exact.add(context)
+        self.candidates.setdefault(self._bucket(context), []).append(context)
+        return False
+
+    @staticmethod
+    def _length_bucket(value: str | None) -> int:
+        return -1 if value is None else len(value) // 20
+
+    def _bucket(
+        self, context: tuple[str | None, str | None, str | None]
+    ) -> tuple[str, int, int, int]:
+        return (
+            (context[1] or "")[:1],
+            *(self._length_bucket(value) for value in context),
+        )
+
+    def _nearby_buckets(
+        self, context: tuple[str | None, str | None, str | None]
+    ) -> Iterator[tuple[str, int, int, int]]:
+        lengths = tuple(self._length_bucket(value) for value in context)
+        length_ranges = (
+            (length,) if length == -1 else range(max(0, length - 1), length + 2)
+            for length in lengths
+        )
+        first_character = (context[1] or "")[:1]
+        for length_buckets in product(*length_ranges):
+            yield (first_character, *length_buckets)
+
+    def _components_similar(self, left: str | None, right: str | None) -> bool:
+        if left is None or right is None:
+            return left == right
+        if not left or not right:
+            return left == right
+        return SequenceMatcher(None, left, right).ratio() >= self.similarity_threshold
 
 
 def normalize_text(text: str) -> str:
@@ -259,14 +336,37 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Recursively search input directories for DOCX files.",
     )
+    parser.add_argument(
+        "--min-words",
+        type=int,
+        default=DEFAULT_MIN_WORDS,
+        help=f"Minimum words required in a current tag (default: {DEFAULT_MIN_WORDS}).",
+    )
+    parser.add_argument(
+        "--dedupe-threshold",
+        type=float,
+        default=DEFAULT_DUPLICATE_THRESHOLD,
+        help=(
+            "Similarity threshold for duplicate context triples from 0 to 1; "
+            f"default: {DEFAULT_DUPLICATE_THRESHOLD}. Use 0 for exact-only deduplication."
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.min_words < 1:
+        raise ValueError("--min-words must be at least 1")
+    if not 0 <= args.dedupe_threshold <= 1:
+        raise ValueError("--dedupe-threshold must be between 0 and 1")
+
     files = discover_inputs(args.inputs, args.recursive)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     record_count = 0
     block_count = 0
+    short_tag_count = 0
+    duplicate_count = 0
+    duplicate_tracker = ContextDuplicateTracker(args.dedupe_threshold)
 
     with args.output.open("w", encoding="utf-8", newline="\n") as output:
         for path in files:
@@ -282,12 +382,19 @@ def run(args: argparse.Namespace) -> int:
                 print(f"warning: no candidate tags found in {path}", file=sys.stderr)
             block_count += sum(bool(block.tags) for block in blocks)
             for record in records:
+                if len(str(record["text"]).split()) < args.min_words:
+                    short_tag_count += 1
+                    continue
+                if duplicate_tracker.is_duplicate(record):
+                    duplicate_count += 1
+                    continue
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 record_count += 1
 
     print(
         f"Extracted {record_count} tags from {len(files)} document(s) "
-        f"across {block_count} block(s) into {args.output}"
+        f"across {block_count} block(s) into {args.output}; "
+        f"removed {short_tag_count} short tags and {duplicate_count} duplicate contexts"
     )
     return 0
 
