@@ -183,6 +183,7 @@ def user_prompt(record: dict[str, object]) -> str:
 
 def extract_label(raw_content: str) -> str:
     content = raw_content.strip()
+    content = re.sub(r"\s*@\d+@\s*$", "", content)
     content = re.sub(r"^```(?:json)?\s*", "", content, flags=re.I)
     content = re.sub(r"\s*```$", "", content)
 

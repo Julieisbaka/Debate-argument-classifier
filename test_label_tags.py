@@ -37,6 +37,10 @@ class LabelTagsTests(unittest.TestCase):
             extract_label('```json\n{"label":"Plantext"}\n```'), "Plantext"
         )
         self.assertEqual(extract_label("{label:Other}"), "Other")
+        self.assertEqual(
+            extract_label('{"label":"Impact"}\n@1@'),
+            "Impact",
+        )
         self.assertEqual(extract_label("Unique"), "Unique")
         self.assertEqual(extract_label('{"label":"Poor Data"}'), "Poor Data")
         with self.assertRaises(ValueError):
