@@ -17,7 +17,9 @@ from label_tags import (
 class LabelTagsTests(unittest.TestCase):
     def test_extract_label_accepts_only_valid_labels(self) -> None:
         self.assertEqual(extract_label('{"label":"Impact"}'), "Impact")
-        self.assertEqual(extract_label("```json\n{\"label\":\"Plantext\"}\n```"), "Plantext")
+        self.assertEqual(
+            extract_label('```json\n{"label":"Plantext"}\n```'), "Plantext"
+        )
         self.assertEqual(extract_label("Unique"), "Unique")
         with self.assertRaises(ValueError):
             extract_label("Not a label")
@@ -28,8 +30,16 @@ class LabelTagsTests(unittest.TestCase):
             input_path = root / "input.jsonl"
             output_path = root / "output.jsonl"
             records = [
-                {"text": "The plan solves", "previous": None, "next": "Solvency evidence"},
-                {"text": "Economic impact", "previous": "The plan solves", "next": None},
+                {
+                    "text": "The plan solves",
+                    "previous": None,
+                    "next": "Solvency evidence",
+                },
+                {
+                    "text": "Economic impact",
+                    "previous": "The plan solves",
+                    "next": None,
+                },
             ]
             input_path.write_text(
                 "".join(json.dumps(record) + "\n" for record in records),
@@ -82,13 +92,7 @@ class LabelTagsTests(unittest.TestCase):
             "next": None,
         }
         response = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [{"text": '{"label":"Impact"}'}]
-                    }
-                }
-            ]
+            "candidates": [{"content": {"parts": [{"text": '{"label":"Impact"}'}]}}]
         }
         with patch("label_tags.post_json", return_value=response) as post:
             label = classify_gemini(
