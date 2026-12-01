@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 import json
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -23,8 +24,33 @@ DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
 DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
 DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
 DEFAULT_MIN_WORDS = 3
+DEFAULT_MAX_TAG_WORDS = 150
 DEFAULT_MAX_CONTEXT_WORDS = 200
 DEFAULT_DUPLICATE_THRESHOLD = 0.95
+MIN_ALPHABETIC_RATIO = 0.35
+
+NON_SPEECH_PATTERN = re.compile(
+    r"""
+    (?:^|\b)
+    (?:
+        tbd|todo|fixme|placeholder|
+        do\s+not\s+read|don't\s+read|dont\s+read|
+        not\s+for\s+reading|not\s+to\s+be\s+read|background\s+information|
+        paragraph\s+(?:breaks?|ends?)\s+(?:pause|resume|end)|
+        text\s+(?:condensed|omitted)|
+        card\s+ends?\s+here|
+        inserted\s+for\s+reference|for\s+reference|
+        editorial\s+note|editor'?s\s+note|internal\s+note
+    )
+    (?:\b|$)
+    |<<<|>>>
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+URL_PATTERN = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+CITATION_NAME_YEAR_PATTERN = re.compile(
+    r"^[A-Za-z][A-Za-z .,'’\-]{1,45}\s(?:'|\u2019)?\d{2,4}\b"
+)
 
 
 @dataclass(frozen=True)
@@ -124,6 +150,37 @@ class ContextDuplicateTracker:
 def normalize_text(text: str) -> str:
     """Collapse Word line breaks and repeated whitespace."""
     return " ".join(text.replace("\u00a0", " ").split())
+
+
+def quality_rejection_reason(text: str) -> str | None:
+    words = text.split()
+    if len(words) > DEFAULT_MAX_TAG_WORDS:
+        return "long_current"
+
+    if NON_SPEECH_PATTERN.search(text):
+        return "non_speech"
+
+    alphabetic_count = sum(character.isalpha() for character in text)
+    if len(text) and alphabetic_count / len(text) < MIN_ALPHABETIC_RATIO:
+        return "low_alphabetic"
+
+    for character in text:
+        if character.isalpha() and "LATIN" not in unicodedata.name(character, ""):
+            return "non_latin"
+
+    urls = URL_PATTERN.findall(text)
+    citation_markers = len(re.findall(r"\b(?:vol|volume|issue|journal|doi|accessed|p\.?|pp\.?)\b", text, re.I))
+    bracketed_metadata = len(re.findall(r"\[[^\]]+\]|\([^)]+\b(?:19|20)\d{2}\b[^)]*\)", text))
+    if urls and (
+        not re.search(r"[.!?]\s+[A-Z]", text)
+        or CITATION_NAME_YEAR_PATTERN.search(text)
+        or citation_markers
+    ):
+        return "citation"
+    if CITATION_NAME_YEAR_PATTERN.search(text) and (citation_markers or bracketed_metadata >= 2):
+        return "citation"
+
+    return None
 
 
 def iter_document_paragraphs(document: DocumentType) -> Iterator[Paragraph]:
@@ -378,6 +435,7 @@ def run(args: argparse.Namespace) -> int:
     block_count = 0
     short_tag_count = 0
     long_context_count = 0
+    quality_rejections: dict[str, int] = {}
     duplicate_count = 0
     duplicate_tracker = ContextDuplicateTracker(args.dedupe_threshold)
 
@@ -398,6 +456,10 @@ def run(args: argparse.Namespace) -> int:
                 if len(str(record["text"]).split()) < args.min_words:
                     short_tag_count += 1
                     continue
+                rejection = quality_rejection_reason(str(record["text"]))
+                if rejection is not None:
+                    quality_rejections[rejection] = quality_rejections.get(rejection, 0) + 1
+                    continue
                 context_words = sum(
                     len(str(record[key]).split())
                     for key in ("previous", "text", "next")
@@ -416,7 +478,9 @@ def run(args: argparse.Namespace) -> int:
         f"Extracted {record_count} tags from {len(files)} document(s) "
         f"across {block_count} block(s) into {args.output}; "
         f"removed {short_tag_count} short tags, {long_context_count} long contexts, "
-        f"and {duplicate_count} duplicate contexts"
+        f"{duplicate_count} duplicate contexts, "
+        f"and {sum(quality_rejections.values())} low-quality tags "
+        f"({quality_rejections})"
     )
     return 0
 

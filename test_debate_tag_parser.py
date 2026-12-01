@@ -5,7 +5,7 @@ from pathlib import Path
 
 from docx import Document
 
-from debate_tag_parser import main
+from debate_tag_parser import main, quality_rejection_reason
 
 
 class DebateTagParserTests(unittest.TestCase):
@@ -195,6 +195,42 @@ class DebateTagParserTests(unittest.TestCase):
 
             self.assertEqual(len(records), 2)
             self.assertTrue(all(set(record["text"].split()) <= {"previous", "next"} for record in records))
+
+    def test_quality_filters_reject_non_speech_and_bad_character_data(self) -> None:
+        self.assertEqual(
+            quality_rejection_reason("<<<PARAGRAPH BREAKS RESUME>>>"),
+            "non_speech",
+        )
+        self.assertEqual(
+            quality_rejection_reason("(Do NOT read in round—background notes only)"),
+            "non_speech",
+        )
+        self.assertEqual(
+            quality_rejection_reason("우리는 애가를 지원 합니다."),
+            "non_latin",
+        )
+        self.assertEqual(quality_rejection_reason("6ʹ × 1ʹ4ʺ"), "low_alphabetic")
+
+    def test_citation_only_tag_is_rejected_without_rejecting_an_argument_with_url(self) -> None:
+        self.assertEqual(
+            quality_rejection_reason(
+                "Smith 23 [Quarterly Journal, 2023] "
+                "[https://example.test/article] vol. 12"
+            ),
+            "citation",
+        )
+        self.assertIsNone(
+            quality_rejection_reason(
+                "The plan solves the crisis because the author verifies the mechanism. "
+                "See https://example.test for the supporting evidence."
+            )
+        )
+
+    def test_current_tag_over_150_words_is_rejected(self) -> None:
+        self.assertEqual(
+            quality_rejection_reason(" ".join(["argument"] * 151)),
+            "long_current",
+        )
 
 
 if __name__ == "__main__":

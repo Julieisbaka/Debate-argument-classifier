@@ -43,7 +43,14 @@ Before output, current tags with fewer than three whitespace-delimited words
 are removed. This filter only applies to the current `text`; short previous
 or next tags remain in the context of retained records. Records are also
 removed when `previous`, `text`, and `next` total more than 200 words.
-`null` neighbors contribute zero words.
+`null` neighbors contribute zero words. Current tags longer than 150 words
+are removed independently of their neighbors.
+
+Current tags are also removed when they contain non-Latin writing, editorial
+instructions or non-speech markup (`TODO`, `Do NOT read in round`, paragraph
+break markers, and similar notes), citation-only metadata, or almost no
+alphabetic content. These filters apply only to the current tag; a qualifying
+neighbor is left untouched until its own record is evaluated.
 
 Duplicate records are removed when all three context values (`previous`,
 `text`, and `next`) are identical after case, punctuation, and whitespace
