@@ -16,7 +16,7 @@ from typing import Iterator
 
 VALID_LABELS = ("Link", "Alternative", "Plantext", "Impact", "Unique", "Other")
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 SYSTEM_PROMPT = """You classify one debate tag. Use only these labels:
 - Link: links and internal links.
@@ -241,6 +241,41 @@ def classify_openai(
     return extract_label(message["content"])
 
 
+def classify_nvidia(
+    endpoint: str,
+    model: str,
+    record: dict[str, object],
+    api_key: str,
+) -> str:
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt(record)},
+        ],
+        "response_format": {
+            "type": "json_object",
+        },
+    }
+    response = post_json(
+        endpoint,
+        payload,
+        api_key,
+        {"Accept": "application/json"},
+    )
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        if "error" in response:
+            raise ValueError(f"NVIDIA API error: {response['error']}")
+        raise ValueError(f"NVIDIA response missing choices: {response}")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError(f"NVIDIA response missing message.content: {response}")
+    return extract_label(message["content"])
+
+
 def classify_gemini(
     endpoint: str,
     model: str,
@@ -316,6 +351,18 @@ def classify_record(
         return classify_ollama(args.endpoint, args.model, record)
 
     env_values = load_env_file(Path(".env"))
+    if args.provider == "nvidia":
+        api_key = (
+            args.api_key
+            or os.environ.get("NVIDIA_API_KEY")
+            or env_values.get("API")
+        )
+        if not api_key:
+            raise ValueError(
+                "NVIDIA provider requires --api-key, NVIDIA_API_KEY, or API in .env"
+            )
+        return classify_nvidia(args.endpoint, args.model, record, api_key)
+
     if args.provider == "gemini":
         api_key = (
             args.api_key
@@ -361,7 +408,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        choices=("ollama", "openai", "gemini"),
+        choices=("ollama", "openai", "gemini", "nvidia"),
         default="ollama",
         help="LLM API format.",
     )
@@ -403,17 +450,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Seconds between retries.",
     )
     args = parser.parse_args(argv)
+    if not args.model:
+        parser.error("--model is required")
     if args.provider == "ollama":
-        args.model = args.model or "qwen3:8b"
         args.endpoint = args.endpoint or DEFAULT_OLLAMA_URL
+    elif args.provider == "nvidia":
+        args.endpoint = args.endpoint or DEFAULT_NVIDIA_URL
     elif args.provider == "gemini":
-        args.model = args.model or DEFAULT_GEMINI_MODEL
         args.endpoint = args.endpoint or (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             "{model}:generateContent"
         )
     else:
-        args.model = args.model or "gpt-4o-mini"
         args.endpoint = args.endpoint or "https://api.openai.com/v1/chat/completions"
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
