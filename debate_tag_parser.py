@@ -19,7 +19,6 @@ from docx.document import Document as DocumentType
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-
 DEFAULT_BOUNDARY_MARKERS = ("START_OF_BLOCK", "END_OF_BLOCK")
 DEFAULT_HEADING_PATTERN = r"^Heading\s+[1-3]$"
 DEFAULT_TAG_STYLES = ("Tag", "Heading 4", "Analytic", "Undertag")
@@ -169,15 +168,23 @@ def quality_rejection_reason(text: str) -> str | None:
             return "non_latin"
 
     urls = URL_PATTERN.findall(text)
-    citation_markers = len(re.findall(r"\b(?:vol|volume|issue|journal|doi|accessed|p\.?|pp\.?)\b", text, re.I))
-    bracketed_metadata = len(re.findall(r"\[[^\]]+\]|\([^)]+\b(?:19|20)\d{2}\b[^)]*\)", text))
+    citation_markers = len(
+        re.findall(
+            r"\b(?:vol|volume|issue|journal|doi|accessed|p\.?|pp\.?)\b", text, re.I
+        )
+    )
+    bracketed_metadata = len(
+        re.findall(r"\[[^\]]+\]|\([^)]+\b(?:19|20)\d{2}\b[^)]*\)", text)
+    )
     if urls and (
         not re.search(r"[.!?]\s+[A-Z]", text)
         or CITATION_NAME_YEAR_PATTERN.search(text)
         or citation_markers
     ):
         return "citation"
-    if CITATION_NAME_YEAR_PATTERN.search(text) and (citation_markers or bracketed_metadata >= 2):
+    if CITATION_NAME_YEAR_PATTERN.search(text) and (
+        citation_markers or bracketed_metadata >= 2
+    ):
         return "citation"
 
     return None
@@ -257,7 +264,9 @@ def parse_blocks(
 ) -> list[Block]:
     heading_re = re.compile(heading_pattern, re.IGNORECASE)
     tag_re = re.compile(tag_pattern, re.IGNORECASE) if tag_pattern else None
-    normalized_tag_styles = {style.strip().casefold() for style in tag_styles if style.strip()}
+    normalized_tag_styles = {
+        style.strip().casefold() for style in tag_styles if style.strip()
+    }
     blocks: list[Block] = []
     block: Block | None = None
 
@@ -305,7 +314,9 @@ def parse_blocks(
     return blocks
 
 
-def records_for_document(path: Path, blocks: Sequence[Block]) -> Iterator[dict[str, object]]:
+def records_for_document(
+    path: Path, blocks: Sequence[Block]
+) -> Iterator[dict[str, object]]:
     for block_index, block in enumerate(blocks, start=1):
         for tag_index, tag in enumerate(block.tags):
             yield {
@@ -448,7 +459,9 @@ def run(args: argparse.Namespace) -> int:
                     continue
                 rejection = quality_rejection_reason(str(record["text"]))
                 if rejection is not None:
-                    quality_rejections[rejection] = quality_rejections.get(rejection, 0) + 1
+                    quality_rejections[rejection] = (
+                        quality_rejections.get(rejection, 0) + 1
+                    )
                     continue
                 context_words = sum(
                     len(str(record[key]).split())
