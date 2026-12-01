@@ -452,7 +452,16 @@ def run(args: argparse.Namespace) -> int:
             ) as error:
                 last_error = error
                 if attempt < args.retry_count:
-                    time.sleep(args.retry_delay)
+                    delay = args.retry_delay
+                    if isinstance(error, urllib.error.HTTPError) and error.code == 429:
+                        retry_after = error.headers.get("Retry-After")
+                        if retry_after:
+                            try:
+                                delay = max(delay, float(retry_after))
+                            except ValueError:
+                                pass
+                        delay = max(delay, 15 * attempt)
+                    time.sleep(delay)
 
         if label is None:
             raise RuntimeError(
